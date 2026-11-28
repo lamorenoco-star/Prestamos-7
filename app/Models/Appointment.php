@@ -95,7 +95,7 @@ class Appointment extends Model
     public static function reserveSlot(array $attributes, ?self $existing = null, string $message = self::SLOT_TAKEN_MESSAGE): self
     {
         return DB::transaction(function () use ($attributes, $existing, $message) {
-            $barber = User::barbers()->where('active', true)
+            $barber = User::barbers()->where('active', true)->where('attention_mode', 'citas')
                 ->whereKey($attributes['barber_id'])->lockForUpdate()->first();
             $date = Carbon::parse($attributes['appointment_date'])->toDateString();
             $time = Carbon::parse($attributes['appointment_time'])->format('H:i:s');
@@ -108,7 +108,7 @@ class Appointment extends Model
 
             if (! $barber) {
                 throw ValidationException::withMessages([
-                    'barber_id' => 'El barbero seleccionado no está activo. Elige otro.',
+                    'barber_id' => 'El barbero seleccionado no está activo o no atiende por citas.',
                 ]);
             }
 
@@ -121,6 +121,12 @@ class Appointment extends Model
                     'service_id' => 'El servicio seleccionado ya no está disponible. Elige otro.',
                 ]);
             }
+            if ($service && ! $barber->offersService($service->id)) {
+                throw ValidationException::withMessages([
+                    'service_id' => 'El barbero ya no ofrece este servicio. Elige otro.',
+                ]);
+            }
+
             // BusinessHours concentra el horario diario, la duración completa, los bloqueos del
             // barbero y los conflictos. La comprobación ocurre con la fila del barbero bloqueada.
             $hours = app(BusinessHours::class);
@@ -252,16 +258,10 @@ class Appointment extends Model
         return $finishedAt->setSecond(0)->setMicrosecond(0);
     }
 
-    /** Fin real si ya se atendió; en curso, la duración se cuenta desde el inicio real registrado. */
+    /** Fin real si ya se atendió; de lo contrario, el fin previsto de la duración del servicio. */
     public function occupiedUntil(): Carbon
     {
-        if ($finishedAt = $this->completedAt()) {
-            return $finishedAt;
-        }
-
-        $startedAt = $this->started_at ?: $this->startsAt();
-
-        return $startedAt->copy()->addMinutes($this->durationMinutes());
+        return $this->completedAt() ?? $this->startsAt()->addMinutes($this->durationMinutes());
     }
 
     /** Minutos que la cita bloquea realmente en la agenda. */

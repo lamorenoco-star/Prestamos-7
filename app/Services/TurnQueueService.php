@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Appointment;
 use App\Models\StaffNotification;
 use App\Models\Turn;
 use App\Models\User;
@@ -140,21 +139,18 @@ class TurnQueueService
 
             if ($auto && ! $active && $waiting->isNotEmpty() && ! $barber->isUnavailableAt($now->toDateString(), $now->format('H:i'))) {
                 $next = $waiting->shift();
-                $estimate = $this->estimates($barberId)[$next->id] ?? null;
-                if ($estimate && $now->gte($estimate['call_at'])) {
-                    $next->update([
-                        'status' => 'llamado',
-                        'called_at' => $now,
-                        'attendance_status' => null,
-                        'attendance_verified_at' => null,
-                        'attendance_verified_by' => null,
-                        'attendance_prompted_at' => null,
-                        'started_at' => null,
-                        'finished_at' => null,
-                    ]);
-                    $events[] = ['called', $next, $finishedPrevious];
-                    $active = $next;
-                }
+                $next->update([
+                    'status' => 'llamado',
+                    'called_at' => $now,
+                    'attendance_status' => null,
+                    'attendance_verified_at' => null,
+                    'attendance_verified_by' => null,
+                    'attendance_prompted_at' => null,
+                    'started_at' => null,
+                    'finished_at' => null,
+                ]);
+                $events[] = ['called', $next, $finishedPrevious];
+                $active = $next;
             }
 
             if ($active && $waiting->isNotEmpty()) {
@@ -200,11 +196,6 @@ class TurnQueueService
                 return ['ok' => $events !== [], 'message' => $events !== [] ? 'Servicio finalizado. No hay más turnos esperando.' : "No hay turnos esperando para {$barber->name}.", 'events' => $events];
             }
 
-            $estimate = $this->estimates($barber->id)[$next->id] ?? null;
-            if (! $estimate || now()->lt($estimate['call_at'])) {
-                return ['ok' => false, 'message' => 'Hay una cita reservada antes del próximo turno. La fila continuará automáticamente cuando quede libre.', 'events' => $events];
-            }
-
             $next->update([
                 'status' => 'llamado',
                 'called_at' => now(),
@@ -238,66 +229,20 @@ class TurnQueueService
         return $this->walkQueue($barberId)[0];
     }
 
-    /**
-     * Momento en que el barbero queda libre para llamar a un turno nuevo. Si se indica la duración,
-     * busca el primer hueco donde el servicio completo tampoco se cruce con una cita fija.
-     */
-    public function freeAt(int $barberId, ?int $minutes = null, ?Carbon $now = null): Carbon
+    /** Momento en que el barbero queda libre para llamar a un turno nuevo (ahora si la fila está vacía). */
+    public function freeAt(int $barberId): Carbon
     {
-        $now = $now ? $now->copy() : now();
-        [, $cursor] = $this->walkQueue($barberId, null, $now);
-        if ($minutes === null) {
-            return $cursor;
-        }
-
-        return $this->fitTurn($cursor, max(1, $minutes), $this->appointmentRanges($barberId))['call_at'];
-    }
-
-    /**
-     * Intervalos ocupados por la fila de hoy. La agenda los usa para no ofrecer citas dentro de
-     * turnos ya aceptados; no cambia el estado ni las horas persistidas de ningún turno.
-     *
-     * @return list<array{0: Carbon, 1: Carbon}>
-     */
-    public function scheduledRanges(int $barberId, ?int $ignoreAppointmentId = null): array
-    {
-        $now = now();
-        [$estimates] = $this->walkQueue($barberId, $ignoreAppointmentId, $now);
-        $ranges = [];
-
-        foreach ($this->openTurns($barberId) as $turn) {
-            if ($turn->status === 'atendiendo') {
-                $start = $turn->started_at ?: $turn->called_at ?: $now;
-                $end = $start->copy()->addMinutes($this->durationMinutes($turn));
-                if ($end->gt($now)) {
-                    $ranges[] = [$now->copy(), $end];
-                }
-            } elseif ($turn->status === 'llamado') {
-                $callAt = $turn->called_at ?: $now;
-                $start = $this->expectedStart($turn);
-                $end = ($start->gt($now) ? $start : $now->copy())->addMinutes($this->durationMinutes($turn));
-                if ($end->gt($now)) {
-                    $ranges[] = [$callAt->gt($now) ? $callAt->copy() : $now->copy(), $end];
-                }
-            } elseif (isset($estimates[$turn->id])) {
-                $ranges[] = [$estimates[$turn->id]['call_at'], $estimates[$turn->id]['end_at']];
-            }
-        }
-
-        usort($ranges, fn (array $a, array $b) => $a[0]->getTimestamp() <=> $b[0]->getTimestamp());
-
-        return $ranges;
+        return $this->walkQueue($barberId)[1];
     }
 
     /** @return array{0: array<int, array{ahead:int, call_at:Carbon, start_at:Carbon, end_at:Carbon}>, 1: Carbon} */
-    private function walkQueue(int $barberId, ?int $ignoreAppointmentId = null, ?Carbon $now = null): array
+    private function walkQueue(int $barberId): array
     {
-        $now = $now ? $now->copy() : now();
+        $now = now();
         $grace = $this->graceMinutes();
         $cursor = $now->copy();
         $ahead = 0;
         $estimates = [];
-        $appointments = $this->appointmentRanges($barberId, $ignoreAppointmentId);
 
         foreach ($this->openTurns($barberId) as $turn) {
             $duration = $this->durationMinutes($turn);
@@ -312,67 +257,16 @@ class TurnQueueService
                 $cursor = $end;
                 $ahead++;
             } else {
-                $window = $this->fitTurn($cursor, $duration, $appointments);
-                $estimates[$turn->id] = [
-                    'ahead' => $ahead,
-                    'call_at' => $window['call_at'],
-                    'start_at' => $window['start_at'],
-                    'end_at' => $window['end_at'],
-                ];
-                $cursor = $window['end_at']->copy();
+                $callAt = $cursor->copy();
+                $startAt = $callAt->copy()->addMinutes($grace);
+                $endAt = $startAt->copy()->addMinutes($duration);
+                $estimates[$turn->id] = ['ahead' => $ahead, 'call_at' => $callAt, 'start_at' => $startAt, 'end_at' => $endAt];
+                $cursor = $endAt->copy();
                 $ahead++;
             }
         }
 
         return [$estimates, $cursor];
-    }
-
-    /**
-     * Coloca un turno en el primer hueco libre. El margen de llegada también se respeta: no se
-     * llama a un cliente si su servicio se cruzaría con una cita fija.
-     *
-     * @param list<array{0: Carbon, 1: Carbon}> $appointments
-     * @return array{call_at: Carbon, start_at: Carbon, end_at: Carbon}
-     */
-    private function fitTurn(Carbon $cursor, int $minutes, array $appointments): array
-    {
-        $callAt = $cursor->copy();
-
-        do {
-            $conflict = null;
-            $startAt = $callAt->copy()->addMinutes($this->graceMinutes());
-            $endAt = $startAt->copy()->addMinutes($minutes);
-
-            foreach ($appointments as [$appointmentStart, $appointmentEnd]) {
-                if (BusinessHours::overlaps($callAt, $endAt, $appointmentStart, $appointmentEnd)) {
-                    $conflict = $appointmentEnd;
-                    break;
-                }
-            }
-
-            if ($conflict !== null) {
-                $callAt = $conflict->copy()->addMinutes(BusinessHours::GAP_MINUTES);
-            }
-        } while ($conflict !== null);
-
-        return ['call_at' => $callAt, 'start_at' => $startAt, 'end_at' => $endAt];
-    }
-
-    /** Citas fijas de hoy que la fila debe respetar; una reprogramación puede excluir la propia. */
-    private function appointmentRanges(int $barberId, ?int $ignoreAppointmentId = null): array
-    {
-        $date = now()->toDateString();
-
-        return Appointment::query()
-            ->with(['service', 'completionEvent'])
-            ->where('barber_id', $barberId)
-            ->whereDate('appointment_date', $date)
-            ->where('status', '!=', 'cancelada')
-            ->when($ignoreAppointmentId, fn ($query) => $query->whereKeyNot($ignoreAppointmentId))
-            ->orderBy('appointment_time')
-            ->get()
-            ->map(fn (Appointment $appointment) => [$appointment->startsAt(), $appointment->occupiedUntil()])
-            ->all();
     }
 
     /**

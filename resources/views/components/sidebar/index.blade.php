@@ -6,7 +6,7 @@
 @php
     $user = auth()->user();
     $isAdmin = $user->isAdmin();
-    $showAppointments = $isAdmin || $user->role === 'barbero';
+    $showAppointments = $isAdmin || $user->attention_mode === 'citas';
     $showTurns = $isAdmin || $user->attention_mode === 'llegada';
 @endphp
 

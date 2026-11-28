@@ -20,6 +20,12 @@ class AppointmentController extends Controller
     {
         $user = $request->user();
 
+        if (! $user->isAdmin() && $user->attention_mode !== 'citas') {
+            return redirect()
+                ->route('turns.index')
+                ->with('error', 'Tu modalidad es por orden de llegada. Gestiona tus turnos en la pestaña Turnos.');
+        }
+
         $date = \Carbon\Carbon::parse($request->input('date', now()->toDateString()))->startOfDay();
         $viewMode = 'week'; // Siempre vista semanal
 
@@ -47,7 +53,7 @@ class AppointmentController extends Controller
         }
 
         $barbers = $user->isAdmin()
-            ? User::barbers()->where('active', true)->orderBy('name')->get()
+            ? User::barbers()->where('attention_mode', 'citas')->orderBy('name')->get()
             : collect();
 
         $counts = [
@@ -100,8 +106,14 @@ class AppointmentController extends Controller
     {
         $user = $request->user();
 
+        if (! $user->isAdmin() && $user->attention_mode !== 'citas') {
+            return redirect()
+                ->route('turns.index')
+                ->with('error', 'Tu modalidad es por orden de llegada. Gestiona tus turnos en la pestaña Turnos.');
+        }
+
         $barbers = $user->isAdmin()
-            ? User::barbers()->where('active', true)->orderBy('name')->get()
+            ? User::barbers()->where('active', true)->where('attention_mode', 'citas')->orderBy('name')->get()
             : collect([$user]);
 
         $services = Service::active()->orderBy('name')->get();
@@ -150,8 +162,14 @@ class AppointmentController extends Controller
         }
         $user = $request->user();
 
+        if (! $user->isAdmin() && $user->attention_mode !== 'citas') {
+            return redirect()
+                ->route('turns.index')
+                ->with('error', 'Tu modalidad es por orden de llegada. Gestiona tus turnos en la pestaña Turnos.');
+        }
+
         $barbers = $user->isAdmin()
-            ? User::barbers()->where('active', true)->orderBy('name')->get()
+            ? User::barbers()->where('active', true)->where('attention_mode', 'citas')->orderBy('name')->get()
             : collect([$user]);
 
         $services = Service::active()->orderBy('name')->get();
@@ -318,9 +336,9 @@ class AppointmentController extends Controller
     {
         $barber = User::find($barberId);
 
-        if (! $barber || $barber->role !== 'barbero' || ! $barber->active) {
+        if (! $barber || $barber->role !== 'barbero' || ! $barber->active || $barber->attention_mode !== 'citas') {
             throw ValidationException::withMessages([
-                'barber_id' => 'El barbero seleccionado no está activo. Elige otro barbero.',
+                'barber_id' => 'El barbero seleccionado no atiende por citas. Elige un barbero con modalidad de citas.',
             ]);
         }
     }

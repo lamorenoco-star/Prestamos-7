@@ -133,29 +133,6 @@ class User extends Authenticatable
         return $this->unavailabilitiesOn($date)->contains(fn (BarberUnavailability $u) => $u->blocksRange($date, $start, $end));
     }
 
-    /**
-     * Bloqueos con hora de ese día, para poder ofrecer también el minuto exacto en que terminan.
-     * Los bloqueos de día completo se manejan con isUnavailableOnDate().
-     *
-     * @return list<array{0: \Illuminate\Support\Carbon, 1: \Illuminate\Support\Carbon}>
-     */
-    public function unavailableRanges(string $date): array
-    {
-        return $this->unavailabilitiesOn($date)
-            ->reject(fn (BarberUnavailability $unavailability) => $unavailability->isAllDay())
-            ->map(function (BarberUnavailability $unavailability) use ($date) {
-                $start = substr((string) $unavailability->start_time, 0, 5);
-                $end = substr((string) $unavailability->end_time, 0, 5);
-
-                return [
-                    \Illuminate\Support\Carbon::parse($date.' '.$start),
-                    \Illuminate\Support\Carbon::parse($date.' '.$end),
-                ];
-            })
-            ->values()
-            ->all();
-    }
-
     /** @var array<string, \Illuminate\Support\Collection> Bloqueos por día ya consultados (evita una consulta por cada franja). */
     private array $unavailabilityCache = [];
 

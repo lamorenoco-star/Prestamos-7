@@ -252,7 +252,7 @@ class AppointmentScheduleTest extends TestCase
         }
     }
 
-    public function test_la_reserva_final_acepta_cualquier_servicio_activo_aunque_la_oferta_del_barbero_sea_otra(): void
+    public function test_la_reserva_final_rechaza_un_servicio_que_el_barbero_ya_no_ofrece(): void
     {
         $this->hours('thu', '9:00 a. m. - 8:00 p. m.');
         $barber = $this->barber();
@@ -260,11 +260,12 @@ class AppointmentScheduleTest extends TestCase
         $other = $this->service(15);
         $barber->offeredServices()->attach($other->id);
 
-        $appointment = Appointment::reserveSlot($this->attributes($barber, '2026-11-19', '10:00', $service));
-
-        $this->assertSame($service->id, $appointment->service_id);
-        $this->assertDatabaseHas('barber_services', ['barber_id' => $barber->id, 'service_id' => $other->id]);
-        $this->assertDatabaseMissing('barber_services', ['barber_id' => $barber->id, 'service_id' => $service->id]);
+        try {
+            Appointment::reserveSlot($this->attributes($barber, '2026-11-19', '10:00', $service));
+            $this->fail('La cita debió rechazarse.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('service_id', $exception->errors());
+        }
     }
 
     public function test_un_dia_cerrado_no_ofrece_horas_ni_acepta_reservas(): void

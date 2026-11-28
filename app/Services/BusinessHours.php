@@ -104,13 +104,13 @@ class BusinessHours
     /**
      * Horas libres (HH:MM) para una cita de $minutes minutos con ese barbero ese día.
      *
-     * Se ofrecen las horas de la grilla y los límites reales de cada hueco: primer minuto futuro,
-     * fin de citas/turnos más el margen y fin de bloqueos. Cualquier barbero activo puede recibir
-     * citas; si atiende por llegada, su fila ya aceptada también ocupa agenda.
+     * Se ofrecen las horas de la grilla (apertura, apertura + paso, …) y, además, el primer minuto
+     * libre después de cada cita ya agendada, siempre que el servicio quepa entero antes del cierre
+     * y no se cruce con otra cita ni con un bloqueo del barbero.
      */
     public function appointmentSlots(User $barber, string $date, ?int $minutes = null, ?int $ignoreAppointmentId = null): array
     {
-        if ($date === '' || ! $barber->active) {
+        if ($date === '' || ! $barber->active || $barber->attention_mode !== 'citas') {
             return [];
         }
 
@@ -125,19 +125,8 @@ class BusinessHours
         $busy = $this->busyRanges($barber->id, $date, $ignoreAppointmentId);
         $latestStart = $window['closing']->copy()->subMinutes($minutes);
         $now = now();
-        $firstFuture = $window['opening']->copy();
-
-        if ($date === $now->toDateString()) {
-            $firstFuture = $now->copy()->setSecond(0)->setMicrosecond(0)->addMinute();
-            if ($firstFuture->lt($window['opening'])) {
-                $firstFuture = $window['opening']->copy();
-            }
-        }
 
         $candidates = [];
-        if ($firstFuture->lte($latestStart)) {
-            $candidates[$firstFuture->format('H:i')] = $firstFuture->copy();
-        }
         for ($slot = $window['opening']->copy(); $slot->lte($latestStart); $slot->addMinutes($this->slotStepMinutes())) {
             $candidates[$slot->format('H:i')] = $slot->copy();
         }
@@ -145,11 +134,6 @@ class BusinessHours
             $after = $end->copy()->addMinutes(self::GAP_MINUTES);
             if ($after->gte($window['opening']) && $after->lte($latestStart)) {
                 $candidates[$after->format('H:i')] = $after;
-            }
-        }
-        foreach ($barber->unavailableRanges($date) as [, $end]) {
-            if ($end->gte($window['opening']) && $end->lte($latestStart)) {
-                $candidates[$end->format('H:i')] = $end->copy();
             }
         }
         ksort($candidates);
@@ -226,10 +210,9 @@ class BusinessHours
         }
 
         $queue = app(TurnQueueService::class);
-        $minutes = $this->serviceMinutes($service);
-        $callAt = $queue->freeAt($barber->id, $minutes, $now);
+        $callAt = $queue->freeAt($barber->id);
         $callAt = $callAt->gt($now) ? $callAt : $now->copy();
-        $endsAt = $callAt->copy()->addMinutes($queue->graceMinutes() + $minutes);
+        $endsAt = $callAt->copy()->addMinutes($queue->graceMinutes() + $this->serviceMinutes($service));
 
         return ['ok' => true, 'message' => $state['message'], 'ends_at' => $endsAt, 'closing' => $state['closing']];
     }
@@ -253,15 +236,14 @@ class BusinessHours
     }
 
     /**
-     * Inicio y fin de las citas vigentes del barbero ese día y, hoy, de los turnos ya aceptados.
-     * Si una cita fue atendida antes, su fin es el momento real persistido. Al reprogramar, la
-     * propia cita se excluye también de la proyección de la fila.
+     * Inicio y fin de las citas vigentes del barbero ese día. Si ya fue atendida, el fin es el
+     * momento real persistido; si sigue abierta, se usa la duración prevista del servicio.
      *
      * @return list<array{0: Carbon, 1: Carbon}>
      */
     private function busyRanges(int $barberId, string $date, ?int $ignoreAppointmentId): array
     {
-        $ranges = Appointment::query()
+        return Appointment::query()
             ->with(['service', 'completionEvent'])
             ->where('barber_id', $barberId)
             ->whereDate('appointment_date', $date)
@@ -275,14 +257,6 @@ class BusinessHours
                 return [$start, $appointment->occupiedUntil()];
             })
             ->all();
-
-        if ($date === today()->toDateString()) {
-            $ranges = array_merge($ranges, app(TurnQueueService::class)->scheduledRanges($barberId, $ignoreAppointmentId));
-        }
-
-        usort($ranges, fn (array $a, array $b) => $a[0]->getTimestamp() <=> $b[0]->getTimestamp());
-
-        return $ranges;
     }
 
     private function at(CarbonInterface $day, string $time): Carbon
