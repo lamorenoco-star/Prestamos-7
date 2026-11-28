@@ -709,7 +709,7 @@ class BotCitaTurnoTest extends TestCase
     public function test_ampliar_el_cierre_permite_confirmar_un_turno_despues_del_corte_anterior(): void
     {
         $setting = SiteSetting::create(['data' => ['hours_wed' => '09:00 - 20:00']]);
-        $this->travelTo(Carbon::parse('2026-11-18 19:19:00'));
+        $this->travelTo(Carbon::parse('2026-11-18 19:59:00'));
         $this->escribir('hola');
         $this->escribir('2');
         $this->escribir('Ana Gomez');
@@ -717,7 +717,7 @@ class BotCitaTurnoTest extends TestCase
         $this->escribir('1'); // confirmación abierta antes del corte
 
         $setting->update(['data' => array_merge($setting->data, ['hours_wed' => '09:00 - 22:00'])]);
-        $this->travelTo(Carbon::parse('2026-11-18 19:21:00'));
+        $this->travelTo(Carbon::parse('2026-11-18 20:01:00'));
         $this->escribir('1');
 
         $this->assertDatabaseCount('turns', 1);
@@ -839,19 +839,33 @@ class BotCitaTurnoTest extends TestCase
         $this->assertStringContainsString('¡Llegó tu turno!', $messages[1]);
     }
 
-    public function test_turno_no_se_guarda_si_el_horario_vence_antes_de_confirmar(): void
+    public function test_turno_se_puede_confirmar_en_la_hora_exacta_de_cierre(): void
     {
-        // Corte de 30 min + 10 min de margen de llegada: el último turno que termina antes
-        // del cierre (8:00 p. m.) se pide a las 7:20 p. m.
-        $this->travelTo(Carbon::parse('2026-11-18 19:19:00'));
+        $this->travelTo(Carbon::parse('2026-11-18 19:59:00'));
         $this->escribir('hola');
         $this->escribir('2');
         $this->escribir('Ana Gomez');
         $this->escribir('1');
         $this->escribir('1');
 
-        $this->travelTo(Carbon::parse('2026-11-18 19:21:00'));
-        $this->assertStringContainsString('se reciben hasta las 7:20 p. m.', $this->escribir('sí'));
+        $this->travelTo(Carbon::parse('2026-11-18 20:00:00'));
+        $this->escribir('sí');
+
+        $this->assertDatabaseCount('turns', 1);
+        $this->assertSame('llamado', Turn::firstOrFail()->status);
+    }
+
+    public function test_turno_no_se_guarda_si_el_cierre_ocurre_antes_de_confirmar(): void
+    {
+        $this->travelTo(Carbon::parse('2026-11-18 19:59:00'));
+        $this->escribir('hola');
+        $this->escribir('2');
+        $this->escribir('Ana Gomez');
+        $this->escribir('1');
+        $this->escribir('1');
+
+        $this->travelTo(Carbon::parse('2026-11-18 20:00:01'));
+        $this->assertStringContainsString('se reciben hasta las 8:00 p. m.', $this->escribir('sí'));
         $this->assertDatabaseCount('turns', 0);
     }
 

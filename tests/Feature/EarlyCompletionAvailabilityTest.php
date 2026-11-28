@@ -187,7 +187,8 @@ class EarlyCompletionAvailabilityTest extends TestCase
 
         $hours = app(BusinessHours::class);
         $queue = app(TurnQueueService::class);
-        $this->assertFalse($hours->turnFit($barber, $tiny)['ok']);
+        $this->assertTrue($hours->turnFit($barber, $tiny)['ok']);
+        $this->assertSame('12:15', $hours->turnFit($barber, $tiny)['ends_at']->format('H:i'));
         $this->assertSame('11:50', $queue->freeAt($barber->id)->format('H:i'));
 
         $long->update(['price' => 120000]); // El precio del catálogo no cambia lo ya acordado.
@@ -205,8 +206,9 @@ class EarlyCompletionAvailabilityTest extends TestCase
         $this->assertSame('llamado', $second->fresh()->status);
         $this->assertSame('11:10', $queue->freeAt($barber->id)->format('H:i'));
         $this->assertTrue($hours->turnFit($barber, $tiny)['ok']);
+        $this->assertSame('11:35', $hours->turnFit($barber, $tiny)['ends_at']->format('H:i'));
 
-        // La misma ruta que usan la web y WhatsApp vuelve a aceptar el servicio que antes no cabía.
+        // La misma ruta que usan la web y WhatsApp acepta el turno y recibe la hora ya liberada.
         $third = $turns->createFor($barber, [
             'client_name' => 'Cupo liberado',
             'service_id' => $tiny->id,

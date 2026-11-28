@@ -34,8 +34,8 @@ class TurnService
             User::whereKey($barber->id)->lockForUpdate()->first();
             $date = $turnDate->toDateString();
 
-            // Solo se piden turnos para hoy dentro del horario del día (leído de la base de datos) y
-            // siempre que, con la fila actual, el servicio alcance a terminar a más tardar al cierre.
+            // Solo se piden turnos para hoy dentro del horario del día (leído de la base de datos).
+            // La recepción llega hasta el cierre y la fila conserva el orden sin crear solapamientos.
             // Se revisa con la fila del barbero bloqueada: dos solicitudes a la vez no se cuelan.
             if ($turnDate->isToday()) {
                 $fit = app(BusinessHours::class)->turnFit($barber, isset($data['service_id']) ? (int) $data['service_id'] : null);

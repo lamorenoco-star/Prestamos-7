@@ -397,7 +397,7 @@
             });
         });
 
-        // Los turnos dejan de aceptarse al llegar al límite (el servicio debe alcanzar a terminar antes del cierre), sin esperar recarga.
+        // Los turnos dejan de aceptarse al llegar a la hora de cierre configurada, sin esperar recarga.
         const turnForm = document.querySelector('[data-booking-form="turno"]');
         const closeTurnRequests = () => {
             if (!turnForm) return;
@@ -411,9 +411,9 @@
         };
         if (turnForm?.dataset.turnDeadline) {
             const remaining = Date.parse(turnForm.dataset.turnDeadline) - Date.now();
-            if (remaining <= 0) {
+            if (remaining < 0) {
                 closeTurnRequests();
-            } else if (remaining < 86400000) {
+            } else if (remaining > 0 && remaining < 86400000) {
                 setTimeout(closeTurnRequests, remaining);
             }
         }
