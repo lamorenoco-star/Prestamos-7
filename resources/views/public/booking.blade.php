@@ -78,7 +78,7 @@
                     <div class="tab-content">
                         {{-- Cita --}}
                         <div class="tab-pane fade {{ $currentTab === 'cita' ? 'show active' : '' }}" id="cita-pane" role="tabpanel" aria-labelledby="cita-tab" tabindex="0">
-                            <p class="booking-intro">Para barberos que trabajan con horarios reservados. Elige día y hora; te contactaremos para confirmar.</p>
+                            <p class="booking-intro">Elige entre todos los barberos activos, el servicio y el día. La agenda respeta sus citas y los turnos que ya tiene aceptados.</p>
 
                             @if($appointmentBarbers->isEmpty())
                                 <div class="empty-state">
@@ -102,7 +102,7 @@
                                                 <select name="barber_id" id="appointmentBarber" class="form-select {{ $fieldError('cita', 'barber_id') ? 'is-invalid' : '' }}" required @if($fieldError('cita', 'barber_id')) aria-invalid="true" aria-describedby="appointmentBarberError" @endif>
                                                     <option value="">Selecciona un barbero</option>
                                                     @foreach($appointmentBarbers as $barber)
-                                                        <option value="{{ $barber->id }}" data-services="{{ implode(',', $barber->offeredServiceIds()) }}" @selected($citaBarber == $barber->id)>{{ $barber->name }}</option>
+                                                        <option value="{{ $barber->id }}" @selected($citaBarber == $barber->id)>{{ $barber->name }} · {{ $barber->attentionModeLabel() }}</option>
                                                     @endforeach
                                                 </select>
                                                 @if($fieldError('cita', 'barber_id'))<div class="invalid-feedback" id="appointmentBarberError"><i class="bi bi-exclamation-circle" aria-hidden="true"></i>{{ $fieldError('cita', 'barber_id') }}</div>@endif
@@ -359,7 +359,7 @@
                     <div class="booking-card">
                         <h2>Cómo funciona</h2>
                         <ul class="how-list">
-                            <li><i class="bi bi-calendar2-week" aria-hidden="true"></i><div><strong>Barberos por citas</strong><p>Eliges barbero, fecha y hora. El equipo confirma tu cita.</p></div></li>
+                            <li><i class="bi bi-calendar2-week" aria-hidden="true"></i><div><strong>Citas con horario</strong><p>Eliges cualquier barbero activo, fecha y hora. El equipo confirma tu cita.</p></div></li>
                             <li><i class="bi bi-person-walking" aria-hidden="true"></i><div><strong>Barberos por llegada</strong><p>Tomas un turno virtual y recibes un número. Te llamamos en orden.</p></div></li>
                             <li><i class="bi bi-clock" aria-hidden="true"></i><div><strong>Horario</strong><p>@foreach(\App\Models\SiteSetting::groupedHours($siteSettings) as $group){{ $group['label'] }} {{ $group['value'] }}@unless($loop->last) · @endunless @endforeach</p></div></li>
                         </ul>
@@ -490,7 +490,8 @@
         document.querySelectorAll('[data-booking-form]').forEach((form) => form.addEventListener('change', updateSummary));
         document.querySelectorAll('#cita-tab, #turno-tab').forEach((tab) => tab.addEventListener('shown.bs.tab', updateSummary));
 
-        // Cada barbero muestra solo los servicios que ofrece (sin datos configurados = todo el catálogo).
+        // Los turnos muestran solo los servicios que ofrece el barbero (sin datos = todo el catálogo).
+        // Las citas permiten cualquier servicio activo con cualquier barbero activo.
         const syncServices = (barberSelect, serviceSelect) => {
             if (!barberSelect || !serviceSelect) return;
             const ids = (barberSelect.selectedOptions[0]?.dataset.services || '').split(',').filter(Boolean);
@@ -502,7 +503,7 @@
             });
             if (serviceSelect.selectedOptions[0]?.disabled) serviceSelect.value = '';
         };
-        [['appointmentBarber', 'appointmentService'], ['turnBarber', 'turnService']].forEach(([barberId, serviceId]) => {
+        [['turnBarber', 'turnService']].forEach(([barberId, serviceId]) => {
             const barberSelect = document.getElementById(barberId);
             const serviceSelect = document.getElementById(serviceId);
             if (!barberSelect || !serviceSelect) return;

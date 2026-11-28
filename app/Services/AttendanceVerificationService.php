@@ -54,6 +54,9 @@ class AttendanceVerificationService
         $previousStatus = (string) $record->status;
         $applied = false;
         $result = DB::transaction(function () use ($admin, $record, $decision, &$applied) {
+            // Mismo orden de bloqueo que las reservas y la fila: el barbero primero. Así una cita
+            // no puede leer la agenda justo antes de que aquí se registre un inicio tarde.
+            User::query()->whereKey($record->barber_id)->lockForUpdate()->first();
             $current = $record::query()->lockForUpdate()->find($record->getKey());
             if (! $current) {
                 abort(404);

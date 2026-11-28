@@ -22,7 +22,7 @@ use Tests\TestCase;
 
 /**
  * Cita y turno van por caminos separados:
- *  - en el bot, "1. Agendar una cita" solo muestra barberos de cita y "2. Tomar un turno" solo los de turno;
+ *  - en el bot, "1. Agendar una cita" muestra cualquier barbero activo y "2. Tomar un turno" solo los de llegada;
  *  - en el panel, el módulo Turnos solo maneja turnos (las citas viven en el módulo Citas).
  */
 class BotCitaTurnoTest extends TestCase
@@ -267,7 +267,7 @@ class BotCitaTurnoTest extends TestCase
         return $link[0];
     }
 
-    public function test_agendar_cita_solo_muestra_barberos_de_cita(): void
+    public function test_agendar_cita_muestra_todos_los_barberos_activos_sin_prometer_menos_espera(): void
     {
         $this->escribir('hola');
         $this->escribir('1');            // agendar cita
@@ -275,7 +275,7 @@ class BotCitaTurnoTest extends TestCase
         $barberos = $this->escribir('1'); // servicio
 
         $this->assertStringContainsString('Andres Cita', $barberos);
-        $this->assertStringNotContainsString('Carlos Turno', $barberos);
+        $this->assertStringContainsString('Carlos Turno', $barberos);
         $this->assertStringNotContainsString('menos espera', $barberos);
 
         $fechas = $this->escribir('1'); // barbero
@@ -285,7 +285,7 @@ class BotCitaTurnoTest extends TestCase
 
     public function test_cita_por_el_bot_a_pocos_minutos_se_confirma_sola_con_su_propio_mensaje(): void
     {
-        $this->travelTo(Carbon::parse('2026-11-18 10:23:00')); // la próxima hora libre es 10:30 (7 minutos)
+        $this->travelTo(Carbon::parse('2026-11-18 10:23:00')); // el primer minuto futuro libre es 10:24 (1 minuto)
 
         $this->escribir('hola');
         $this->escribir('1');            // agendar cita
@@ -293,16 +293,35 @@ class BotCitaTurnoTest extends TestCase
         $this->escribir('1');            // servicio
         $fechas = $this->escribir('1');  // barbero
         $horas = $this->escribir('1');   // hoy
-        $this->assertStringContainsString('10:30', $horas);
-        $this->escribir('1');            // 10:30
+        $this->assertStringContainsString('10:24', $horas);
+        $this->escribir('1');            // 10:24
         $listo = $this->escribir('1');   // confirmar la reserva
 
         $cita = Appointment::firstOrFail();
+        $this->assertSame('10:24', $cita->appointment_time);
         $this->assertSame('confirmada', $cita->status);
-        $this->assertStringContainsString('en 7 minutos y ya quedó confirmada', $listo);
+        $this->assertStringContainsString('en este momento y ya quedó confirmada automáticamente', $listo);
         $this->assertStringContainsString('no necesitas responder', $listo);
         $this->assertStringNotContainsString('30 minutos antes', $listo);
         $this->assertStringContainsString('Miguel Torres', $listo);
+    }
+
+    public function test_el_bot_no_confirma_una_cita_cuya_hora_paso_mientras_se_revisaba(): void
+    {
+        $this->escribir('hola');
+        $this->escribir('1');
+        $this->escribir('Miguel Torres');
+        $this->escribir('1');
+        $this->escribir('1');
+        $horas = $this->escribir('1');
+        $this->assertStringContainsString('10:01', $horas);
+        $this->escribir('1'); // selecciona 10:01 y abre la revisión
+
+        $this->travelTo(Carbon::parse('2026-11-18 10:05:00'));
+        $respuesta = $this->escribir('1'); // confirmar después de que pasó la hora
+
+        $this->assertStringContainsString('ya no se encuentra disponible', $respuesta);
+        $this->assertSame(0, Appointment::count());
     }
 
     /** Reserva por el chat a las $now; devuelve [mensaje final, textos de horas]. */
@@ -636,12 +655,12 @@ class BotCitaTurnoTest extends TestCase
         $cita = Appointment::reserveSlot([
             'barber_id' => $this->deCita->id, 'service_id' => $servicio->id,
             'client_name' => 'Ana Gomez', 'client_phone' => '3001234567',
-            'appointment_date' => now()->toDateString(), 'appointment_time' => '10:00', 'status' => 'confirmada',
+            'appointment_date' => now()->toDateString(), 'appointment_time' => '10:30', 'status' => 'confirmada',
         ]);
         Appointment::reserveSlot([
             'barber_id' => $this->deCita->id, 'service_id' => $servicio->id,
             'client_name' => 'Otro Cliente', 'appointment_date' => now()->toDateString(),
-            'appointment_time' => '10:45', 'status' => 'confirmada',
+            'appointment_time' => '11:15', 'status' => 'confirmada',
         ]);
         $this->escribir('hola');
         Cache::put('wa.bot.flow.573001234567', [
@@ -663,7 +682,7 @@ class BotCitaTurnoTest extends TestCase
         $appointment = Appointment::reserveSlot([
             'barber_id' => $this->deCita->id, 'service_id' => $service->id,
             'service_price' => $service->price, 'client_name' => 'Ana Gomez', 'client_phone' => '3001234567',
-            'appointment_date' => now()->toDateString(), 'appointment_time' => '10:00', 'status' => 'confirmada',
+            'appointment_date' => now()->toDateString(), 'appointment_time' => '10:30', 'status' => 'confirmada',
         ]);
         $this->escribir('hola');
         Cache::put('wa.bot.flow.573001234567', [
@@ -685,12 +704,12 @@ class BotCitaTurnoTest extends TestCase
         $cita = Appointment::reserveSlot([
             'barber_id' => $this->deCita->id, 'service_id' => $servicio->id,
             'client_name' => 'Ana Gomez', 'client_phone' => '3001234567',
-            'appointment_date' => now()->toDateString(), 'appointment_time' => '10:00', 'status' => 'confirmada',
+            'appointment_date' => now()->toDateString(), 'appointment_time' => '10:30', 'status' => 'confirmada',
         ]);
         Appointment::reserveSlot([
             'barber_id' => $destino->id, 'service_id' => $servicio->id,
             'client_name' => 'Otro Cliente', 'appointment_date' => now()->toDateString(),
-            'appointment_time' => '10:00', 'status' => 'confirmada',
+            'appointment_time' => '10:30', 'status' => 'confirmada',
         ]);
         $this->escribir('hola');
         Cache::put('wa.bot.flow.573001234567', [

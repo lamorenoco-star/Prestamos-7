@@ -625,7 +625,7 @@ class WhatsappBotService
 
     // ------------------------------------------------------------------------------------------
     // Reservar: nombre -> servicio -> barbero -> (cita: fecha y hora) -> confirmación.
-    // "cita" solo muestra barberos que atienden con cita; "turno" solo los que atienden por llegada.
+    // "cita" permite cualquier barbero activo y respeta su fila; "turno" solo muestra barberos de llegada.
     // ------------------------------------------------------------------------------------------
 
     private function startBooking(WhatsAppConversation $conversation, string $mode = 'cita'): string
@@ -820,8 +820,8 @@ class WhatsappBotService
         if ($barbers->isEmpty()) {
             $other = $mode === 'turno' ? 'agendar una *cita con hora* (opción 1)' : 'tomar un *turno* por orden de llegada (opción 2)';
 
-            return '⚠️ Para *'.$service->name.'* no tenemos barberos que atiendan '
-                .($mode === 'turno' ? '*por turno*' : '*con cita*').' en este momento.'."\n\n"
+            return '⚠️ Para *'.$service->name.'* no tenemos '
+                .($mode === 'turno' ? 'barberos disponibles *por turno*' : 'barberos activos').' en este momento.'."\n\n"
                 .'Puedes '.$other.'.'."\n\n"
                 .$this->menuText();
         }
@@ -860,7 +860,7 @@ class WhatsappBotService
             .($service ? $this->serviceIncludes($service)."\n\n" : '')
             .($turno
                 ? '💈 Estos barberos atienden *por turno* (orden de llegada). ¿Con quién quieres tu turno?'
-                : '💈 Estos barberos atienden *con cita*. Selecciona al profesional que deseas que te atienda.')."\n\n"
+                : '💈 Puedes reservar con cualquiera de estos barberos activos. Sus citas y turnos ya aceptados se respetan.')."\n\n"
             .$lines."\n\n"
             .($turno ? '0. 🙋 El que tenga menos espera.'."\n" : '')
             .'99. ⬅️ Volver al paso anterior.'."\n\n"
@@ -939,8 +939,7 @@ class WhatsappBotService
             $data['booking_phone'] = $manualPhone;
         }
 
-        // El tipo de reserva lo decide lo que eligió el cliente (cita o turno), no el barbero:
-        // la lista ya solo muestra barberos de ese tipo.
+        // El tipo de reserva lo decide lo que eligió el cliente (cita o turno), no la modalidad del barbero.
         if ($mode === 'turno') {
             // Antes de confirmar se revisa que la recepción esté abierta y se calcula el fin estimado en la fila real.
             $fit = app(BusinessHours::class)->turnFit($barber, (int) ($data['service_id'] ?? 0) ?: null);
@@ -1283,13 +1282,20 @@ class WhatsappBotService
 
         $data = $flow['data'];
         $service = Service::query()->active()->find($data['service_id'] ?? 0);
-        $barber = User::barbers()->where('active', true)->where('attention_mode', 'citas')->find($data['barber_id'] ?? 0);
+        $barber = User::barbers()->where('active', true)->find($data['barber_id'] ?? 0);
         $date = (string) ($data['date'] ?? '');
         $time = (string) ($data['time'] ?? '');
 
-        if (! $service || ! $barber || ! $barber->offersService($service->id) || $date === '' || $time === '') {
+        if (! $service || ! $barber || $date === '' || $time === '') {
             return 'El servicio o el barbero elegido ya no está disponible. Vamos a actualizar tu solicitud.'."\n\n"
                 .$this->startBooking($conversation, $mode);
+        }
+
+        // El cliente puede dejar la revisión abierta y confirmar después de que pase la hora.
+        if (Carbon::parse($date.' '.$time)->lte(now())) {
+            $this->saveFlow($conversation->botIdentity(), $this->enter($conversation->botIdentity(), $flow, 'slot_taken', $flow['data']));
+
+            return $this->slotTakenText();
         }
 
         $name = trim((string) ($data['client_name'] ?? ''))
@@ -1502,16 +1508,6 @@ class WhatsappBotService
         }
 
         $lines = $barbers->map(function (User $barber) {
-            if ($barber->attention_mode === 'llegada') {
-                $waiting = Turn::query()
-                    ->where('barber_id', $barber->id)
-                    ->whereDate('turn_date', now()->toDateString())
-                    ->whereIn('status', TurnQueueService::OPEN)
-                    ->count();
-
-                return '• *'.$barber->name.'* — '.($waiting > 0 ? $waiting.' en fila hoy' : 'fila libre hoy');
-            }
-
             $next = null;
             for ($offset = 0; $offset < 8 && $next === null; $offset++) {
                 $day = now()->addDays($offset);
@@ -1522,7 +1518,17 @@ class WhatsappBotService
                 }
             }
 
-            return '• *'.$barber->name.'* — '.($next ? 'próximo cupo: '.$next : 'sin cupos esta semana');
+            $detail = $next ? 'próximo cupo: '.$next : 'sin cupos esta semana';
+            if ($barber->attention_mode === 'llegada') {
+                $waiting = Turn::query()
+                    ->where('barber_id', $barber->id)
+                    ->whereDate('turn_date', now()->toDateString())
+                    ->whereIn('status', TurnQueueService::OPEN)
+                    ->count();
+                $detail .= ' · '.($waiting > 0 ? $waiting.' en fila hoy' : 'fila libre hoy');
+            }
+
+            return '• *'.$barber->name.'* — '.$detail;
         })->implode("\n");
 
         return '📊 *Disponibilidad actual:*'."\n\n".$lines;
@@ -1879,23 +1885,15 @@ class WhatsappBotService
             return $this->invalidOption($conversation, $flow);
         }
 
-        if ($appointment->barber && ! $appointment->barber->offersService($service->id)) {
-            return '⚠️ El barbero *'.$appointment->barber->name.'* no ofrece *'.$service->name.'*.'."\n\n".$this->modServiceText();
-        }
-
         try {
             $appointment = DB::transaction(function () use ($appointment, $service) {
                 $barberId = (int) $appointment->barber_id;
                 // Primero el barbero y después la cita: mismo orden que reserveSlot y ClientBookingActions.
                 User::whereKey($barberId)->lockForUpdate()->firstOrFail();
                 $current = Appointment::with(['barber', 'service'])->lockForUpdate()->find($appointment->id);
-                if (! $current || (int) $current->barber_id !== $barberId || $current->attendance_status !== null || ! in_array($current->status, ['pendiente', 'confirmada'], true)) {
+                if (! $current || (int) $current->barber_id !== $barberId || $current->attendance_status !== null || ! $current->startsAt()->isFuture() || ! in_array($current->status, ['pendiente', 'confirmada'], true)) {
                     return null;
                 }
-                if (! $current->barber?->offersService($service->id)) {
-                    throw ValidationException::withMessages(['service_id' => 'El barbero ya no ofrece este servicio.']);
-                }
-
                 // Cambiar la duración también vuelve a comprobar jornada, bloqueos y citas vecinas.
                 return Appointment::reserveSlot([
                     'barber_id' => $current->barber_id,
@@ -1971,7 +1969,7 @@ class WhatsappBotService
                 // Si dos citas intercambian barberos, ambos bloques se adquieren siempre en el mismo orden.
                 User::whereKey([$barberId, $barber->id])->orderBy('id')->lockForUpdate()->get();
                 $current = Appointment::with(['barber', 'service'])->lockForUpdate()->find($appointment->id);
-                if (! $current || (int) $current->barber_id !== $barberId || $current->attendance_status !== null || ! in_array($current->status, ['pendiente', 'confirmada'], true)) {
+                if (! $current || (int) $current->barber_id !== $barberId || $current->attendance_status !== null || ! $current->startsAt()->isFuture() || ! in_array($current->status, ['pendiente', 'confirmada'], true)) {
                     return null;
                 }
 
@@ -2963,22 +2961,24 @@ class WhatsappBotService
     {
         return User::barbers()
             ->where('active', true)
-            ->when($onlyAppointments, fn ($query) => $query->where('attention_mode', 'citas'))
             ->with('offeredServices')
             ->orderBy('name')
             ->get()
-            ->filter(fn (User $barber) => $serviceId === null || $barber->offersService($serviceId))
+            // Las citas admiten cualquier servicio activo; la oferta configurada sigue mandando en turnos.
+            ->filter(fn (User $barber) => $onlyAppointments || $serviceId === null || $barber->offersService($serviceId))
             ->values();
     }
 
-    /** Barberos que hacen el servicio y atienden del modo pedido: "cita" (citas) o "turno" (llegada). */
+    /** Citas: cualquier barbero activo. Turnos: solo barberos de llegada que ofrecen el servicio. */
     private function barbersForMode(?int $serviceId, string $mode): Collection
     {
-        $attention = $mode === 'turno' ? 'llegada' : 'citas';
+        if ($mode === 'turno') {
+            return $this->barbersForService($serviceId)
+                ->filter(fn (User $barber) => $barber->attention_mode === 'llegada')
+                ->values();
+        }
 
-        return $this->barbersForService($serviceId)
-            ->filter(fn (User $barber) => $barber->attention_mode === $attention)
-            ->values();
+        return $this->barbersForService($serviceId, onlyAppointments: true);
     }
 
     private function barbersByIds(array $ids): Collection

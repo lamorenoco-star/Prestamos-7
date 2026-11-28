@@ -33,7 +33,7 @@ class PublicBookingController extends Controller
             'date' => ['required', 'date', 'after_or_equal:today', 'before_or_equal:'.now()->addDays(29)->toDateString()],
             'appointment_id' => ['nullable', 'integer'],
         ]);
-        $barber = User::barbers()->where('active', true)->where('attention_mode', 'citas')->find($data['barber_id']);
+        $barber = User::barbers()->where('active', true)->find($data['barber_id']);
         abort_if(! $barber, 404);
 
         // La duración del servicio decide qué horas caben antes del cierre y sin cruzarse con otras citas.
@@ -47,10 +47,6 @@ class PublicBookingController extends Controller
         if ($serviceId && ! Service::active()->find($serviceId)) {
             throw ValidationException::withMessages(['service_id' => 'El servicio seleccionado ya no está disponible. Elige otro.']);
         }
-        if ($serviceId && ! $barber->offersService((int) $serviceId)) {
-            throw ValidationException::withMessages(['service_id' => 'Ese barbero no ofrece el servicio seleccionado.']);
-        }
-
         return response()->json([
             'times' => Appointment::availableTimes($barber, Carbon::parse($data['date'])->toDateString(), $own?->id, $serviceId),
         ])->header('Cache-Control', 'no-store');
@@ -61,7 +57,6 @@ class PublicBookingController extends Controller
         $services = Service::active()->orderBy('name')->get();
         $appointmentBarbers = User::barbers()
             ->where('active', true)
-            ->where('attention_mode', 'citas')
             ->with('offeredServices')
             ->orderBy('name')
             ->get();
@@ -137,18 +132,11 @@ class PublicBookingController extends Controller
 
         $barber = User::barbers()
             ->where('active', true)
-            ->where('attention_mode', 'citas')
             ->find($data['barber_id']);
 
         if (! $barber) {
             throw ValidationException::withMessages([
-                'barber_id' => 'El barbero seleccionado no atiende por citas. Elige otro barbero.',
-            ]);
-        }
-
-        if (! $barber->offersService((int) $data['service_id'])) {
-            throw ValidationException::withMessages([
-                'service_id' => 'Ese barbero no ofrece el servicio seleccionado. Elige otro servicio u otro barbero.',
+                'barber_id' => 'El barbero seleccionado no está activo. Elige otro barbero.',
             ]);
         }
 
