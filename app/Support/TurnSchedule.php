@@ -13,9 +13,9 @@ use Carbon\CarbonInterface;
  * Si ese texto no se puede interpretar, se usan las horas de reserva antiguas (booking_start / booking_end).
  * Nunca están escritas en el código: si el admin cambia el horario, el límite cambia con él.
  *
- * Por defecto, los turnos se pueden pedir durante todo el horario del día, hasta el cierre.
- * El parámetro opcional $leadMinutes permite anticipar ese límite cuando una regla lo necesite.
- * La fila real de cada barbero vive en App\Services\BusinessHours.
+ * Los turnos se pueden pedir dentro del horario del día mientras el servicio alcance a terminar
+ * antes del cierre: el último momento es el cierre menos $leadMinutes (margen de llegada + duración).
+ * La regla completa, con la fila real de cada barbero, vive en App\Services\BusinessHours.
  */
 final class TurnSchedule
 {
@@ -100,11 +100,8 @@ final class TurnSchedule
 
         $closingLabel = self::timeLabel($closing);
         $deadlineLabel = self::timeLabel($deadline);
-        $cutoffReason = $leadMinutes > 0
-            ? "para que el servicio alcance a terminar antes del cierre a las {$closingLabel}"
-            : "hora de cierre configurada para hoy";
         $cutoffMessage = self::join([
-            self::sentence("Le informamos que la recepción de turnos para hoy ha finalizado. Los turnos se reciben hasta las {$deadlineLabel}, {$cutoffReason}"),
+            self::sentence("Le informamos que la recepción de turnos para hoy ha finalizado. Los turnos se reciben hasta las {$deadlineLabel}, para que el servicio alcance a terminar antes del cierre a las {$closingLabel}"),
             $nextSentence,
             'Si lo prefiere, puede agendar una cita para otro día.',
         ]);
@@ -128,17 +125,13 @@ final class TurnSchedule
             return self::state(false, 'cutoff', $opening, $closing, $deadline, $cutoffMessage, $cutoffMessage);
         }
 
-        $openMessage = $leadMinutes > 0
-            ? "Hoy puede solicitar su turno hasta las {$deadlineLabel}: el servicio debe terminar a más tardar al cierre, a las {$closingLabel}."
-            : "Hoy puede solicitar su turno hasta las {$deadlineLabel}, hora de cierre configurada para hoy.";
-
         return self::state(
             true,
             'open',
             $opening,
             $closing,
             $deadline,
-            $openMessage,
+            "Hoy puede solicitar su turno hasta las {$deadlineLabel}: el servicio debe terminar a más tardar al cierre, a las {$closingLabel}.",
             $cutoffMessage,
         );
     }

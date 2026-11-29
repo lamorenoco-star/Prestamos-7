@@ -8,8 +8,8 @@ use Tests\TestCase;
 
 /**
  * Horario de los turnos: el cierre sale siempre de la configuración del panel, nunca de valores
- * escritos en el código. Por defecto la recepción llega hasta el cierre; el parámetro lead permite
- * representar reglas anticipadas sin cambiar el horario configurado.
+ * escritos en el código. El límite de solicitudes es el cierre menos el tiempo que necesita el
+ * servicio (margen de llegada + duración), que aquí se fija en 30 minutos.
  */
 class TurnScheduleTest extends TestCase
 {
@@ -18,22 +18,6 @@ class TurnScheduleTest extends TestCase
     private function settings(array $overrides = []): array
     {
         return $overrides + config('sitio');
-    }
-
-    public function test_por_defecto_la_recepcion_llega_hasta_el_cierre(): void
-    {
-        $settings = $this->settings(['hours_wed' => '9:00 a. m. - 8:00 p. m.']);
-        $atClosing = TurnSchedule::forNow(Carbon::parse('2026-11-18 20:00:00'), $settings);
-
-        $this->assertTrue($atClosing['open']);
-        $this->assertSame('20:00', $atClosing['deadline']->format('H:i'));
-        $this->assertStringContainsString('hora de cierre configurada para hoy', $atClosing['message']);
-        $this->assertStringNotContainsString('debe terminar', $atClosing['message']);
-
-        $afterClosing = TurnSchedule::forNow(Carbon::parse('2026-11-18 20:00:01'), $settings);
-        $this->assertFalse($afterClosing['open']);
-        $this->assertSame('cutoff', $afterClosing['reason']);
-        $this->assertStringContainsString('se reciben hasta las 8:00 p. m., hora de cierre configurada para hoy', $afterClosing['message']);
     }
 
     public function test_el_limite_es_el_cierre_configurado_menos_lo_que_necesita_el_servicio(): void

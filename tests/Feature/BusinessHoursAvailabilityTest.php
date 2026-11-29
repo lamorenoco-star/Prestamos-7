@@ -181,7 +181,7 @@ class BusinessHoursAvailabilityTest extends TestCase
         $this->assertSame('21:00', app(BusinessHours::class)->window(self::WED)['closing']->format('H:i'));
     }
 
-    public function test_la_cola_acepta_turnos_hasta_el_nuevo_cierre_y_sigue_sin_solapamientos(): void
+    public function test_la_cola_acepta_turnos_hasta_el_nuevo_cierre_segun_la_duracion(): void
     {
         $this->setHours(['wed' => '9:00 a. m. - 8:00 p. m.']);
         $barber = $this->turnBarber();
@@ -194,24 +194,23 @@ class BusinessHoursAvailabilityTest extends TestCase
         $this->travelTo(Carbon::parse(self::WED.' 20:15:00'));
         $this->assertRejected(fn () => $take('Tarde'), 'barber_id');
 
-        // El admin atrasa el cierre a las 9:00 p. m.: la recepción vuelve a abrirse.
+        // El admin atrasa el cierre a las 9:00 p. m.: 8:15 + 10 min de margen + 30 min = 8:55 p. m. → cabe.
         $this->setHours(['wed' => '9:00 a. m. - 9:00 p. m.']);
         $take('Primero');
 
-        // Aunque el segundo terminaría a las 9:35 p. m., entra en la fila sin chocar con el primero.
-        $take('Segundo');
-        $this->assertSame([1, 2], Turn::orderBy('turn_number')->pluck('turn_number')->all());
-        $fit = app(BusinessHours::class)->turnFit($barber, $service);
-        $this->assertTrue($fit['ok']);
-        $this->assertSame('22:15', $fit['ends_at']->format('H:i'));
+        // El segundo esperaría al primero: 8:55 + 10 + 30 = 9:35 p. m., después del cierre.
+        $message = $this->assertRejected(fn () => $take('Segundo'), 'barber_id');
+        $this->assertStringContainsString('9:35 p. m.', $message);
+        $this->assertStringContainsString('9:00 p. m.', $message);
+        $this->assertSame(1, Turn::count());
 
-        // Con el cierre a las 9:30 p. m. la fila sigue aceptando turnos y recalcula sus horas.
+        // Con el cierre a las 9:30 p. m. sí alcanza un servicio de 15 min: 8:55 + 10 + 15 = 9:20 p. m.
         $this->setHours(['wed' => '9:00 a. m. - 9:30 p. m.']);
         $short = $this->service(15, 'Cejas');
         app(TurnService::class)->createFor($barber, [
             'service_id' => $short->id, 'client_name' => 'Cejas', 'client_phone' => '300 123 4567',
         ], notify: false, advanceQueue: false);
-        $this->assertSame(3, Turn::count());
+        $this->assertSame(2, Turn::count());
     }
 
     // --- Día cerrado -------------------------------------------------------------------------
