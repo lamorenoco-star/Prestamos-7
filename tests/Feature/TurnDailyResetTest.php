@@ -6,7 +6,6 @@ use App\Models\Service;
 use App\Models\SiteSetting;
 use App\Models\Turn;
 use App\Models\User;
-use App\Services\TurnQueueService;
 use App\Services\TurnService;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
@@ -16,7 +15,8 @@ use Tests\TestCase;
 
 /**
  * Turnos por orden de llegada: numeración diaria que reinicia a #1, cierre de la jornada anterior,
- * historial intacto y recepción de solicitudes hasta la hora de cierre configurada en el panel.
+ * historial intacto y límite de solicitudes: el servicio (más el margen de llegada) debe terminar
+ * a más tardar a la hora de cierre configurada en el panel.
  */
 class TurnDailyResetTest extends TestCase
 {
@@ -149,30 +149,24 @@ class TurnDailyResetTest extends TestCase
 
     // --- Límite de solicitudes ---------------------------------------------------------------
 
-    public function test_los_turnos_se_aceptan_hasta_la_hora_de_cierre_y_no_despues(): void
+    public function test_el_limite_es_el_cierre_menos_el_margen_y_la_duracion_del_servicio(): void
     {
         $barber = $this->barber();
-        $this->setHours('wed', '9:00 a. m. - 8:00 p. m.');
 
-        // La duración del servicio no adelanta el cierre de la recepción.
-        $this->travelTo(Carbon::parse('2026-11-18 19:59:00'));
-        $this->post(route('public.booking.turn'), $this->payload($barber, 'Casi Al Cierre'))->assertSessionHasNoErrors();
+        // Cierre 8:00 p. m., servicio de 30 min y 10 min de margen de llegada: termina justo a las 8:00 p. m.
+        $this->travelTo(Carbon::parse('2026-11-18 19:20:00'));
+        $this->post(route('public.booking.turn'), $this->payload($barber, 'Justo A Tiempo'))->assertSessionHasNoErrors();
         $this->assertSame(1, Turn::count());
 
-        // La hora exacta de cierre sigue abierta, igual que el estado del servidor.
-        $this->travelTo(Carbon::parse('2026-11-18 20:00:00'));
-        $this->post(route('public.booking.turn'), $this->payload($barber, 'Hora De Cierre'))->assertSessionHasNoErrors();
-        $this->assertSame(2, Turn::count());
-
-        $this->travelTo(Carbon::parse('2026-11-18 20:00:01'));
-        $this->post(route('public.booking.turn'), $this->payload($barber, 'Después Del Cierre'))->assertSessionHasErrors('barber_id');
-        $this->assertSame(2, Turn::count());
+        $this->travelTo(Carbon::parse('2026-11-18 19:20:01'));
+        $this->post(route('public.booking.turn'), $this->payload($barber, 'Tarde'))->assertSessionHasErrors('barber_id');
+        $this->assertSame(1, Turn::count());
     }
 
-    public function test_un_turno_pedido_despues_del_cierre_es_rechazado_en_la_web_y_en_el_servicio(): void
+    public function test_un_turno_pedido_despues_del_limite_es_rechazado_en_la_web_y_en_el_servicio(): void
     {
         $barber = $this->barber();
-        $this->travelTo(Carbon::parse('2026-11-18 20:01:00'));
+        $this->travelTo(Carbon::parse('2026-11-18 19:45:00'));
 
         // Envío directo a la ruta: el servidor no confía en el navegador.
         $this->post(route('public.booking.turn'), $this->payload($barber))
@@ -182,39 +176,11 @@ class TurnDailyResetTest extends TestCase
         // El bot de WhatsApp y el panel pasan por el mismo servicio: también queda bloqueado.
         try {
             $this->takeTurn($barber);
-            $this->fail('Se permitió crear un turno después del cierre.');
+            $this->fail('Se permitió crear un turno después del límite.');
         } catch (ValidationException $e) {
             $this->assertArrayHasKey('barber_id', $e->errors());
         }
         $this->assertSame(0, Turn::count());
-    }
-
-    public function test_la_fila_sigue_avanzando_despues_de_la_hora_de_cierre(): void
-    {
-        $barber = $this->barber();
-        $this->setHours('wed', '9:00 a. m. - 8:00 p. m.');
-        $this->travelTo(Carbon::parse('2026-11-18 19:59:00'));
-
-        $turn = app(TurnService::class)->createFor($barber, [
-            'service_id' => $this->service()->id,
-            'client_name' => 'Atención Extendida',
-            'client_phone' => '300 123 4567',
-            'payment_method' => 'efectivo',
-        ], notify: false);
-        $this->assertSame('llamado', $turn->status);
-        $turn->update(['attendance_status' => 'presente']);
-        $queue = app(TurnQueueService::class);
-
-        $this->travelTo(Carbon::parse('2026-11-18 20:10:00'));
-        $queue->advance($barber->id);
-        $this->assertSame('atendiendo', $turn->fresh()->status);
-
-        $this->travelTo(Carbon::parse('2026-11-18 20:40:00'));
-        $queue->advance($barber->id);
-        $this->assertSame('atendido', $turn->fresh()->status);
-        $this->assertSame('2026-11-18 20:40:00', $turn->fresh()->finished_at->toDateTimeString());
-        $this->assertNotNull($turn->fresh()->sale_id);
-        $this->assertDatabaseHas('sales', ['id' => $turn->fresh()->sale_id]);
     }
 
     public function test_un_dia_cerrado_no_permite_turnos(): void
@@ -227,29 +193,28 @@ class TurnDailyResetTest extends TestCase
         $this->assertSame(0, Turn::count());
     }
 
-    public function test_los_cambios_de_horario_del_administrador_mueven_el_cierre_de_turnos(): void
+    public function test_los_cambios_de_horario_del_administrador_mueven_el_limite(): void
     {
         $barber = $this->barber();
-        $this->setHours('wed', '9:00 a. m. - 9:00 p. m.');
+        $this->setHours('wed', '9:00 a. m. - 9:00 p. m.'); // cierre 9:00 p. m. → límite 8:20 p. m. (10 + 30 min)
 
-        $this->travelTo(Carbon::parse('2026-11-18 20:59:00'));
+        $this->travelTo(Carbon::parse('2026-11-18 20:20:00'));
         $this->post(route('public.booking.turn'), $this->payload($barber, 'Con Horario Nuevo'))->assertSessionHasNoErrors();
         $this->assertSame(1, Turn::count());
 
-        $this->travelTo(Carbon::parse('2026-11-18 21:01:00'));
+        $this->travelTo(Carbon::parse('2026-11-18 20:21:00'));
         $this->post(route('public.booking.turn'), $this->payload($barber, 'Tarde'))->assertSessionHasErrors('barber_id');
         $this->assertSame(1, Turn::count());
     }
 
-    public function test_la_pagina_de_reservas_avisa_la_hora_de_cierre_para_pedir_turno(): void
+    public function test_la_pagina_de_reservas_avisa_hasta_que_hora_se_puede_pedir_turno(): void
     {
-        $this->service();
+        $this->service(); // servicio más corto: 30 min (+ 10 min de margen de llegada)
         $this->travelTo(Carbon::parse('2026-11-18 10:00:00'));
 
         $this->get(route('public.booking', ['tipo' => 'turno']))
             ->assertOk()
-            ->assertSee('hasta las 8:00 p. m.', false)
-            ->assertSee('hora de cierre configurada para hoy', false);
+            ->assertSee('hasta las 7:20 p. m.', false);
     }
 
     // --- Sincronización cliente / panel -------------------------------------------------------

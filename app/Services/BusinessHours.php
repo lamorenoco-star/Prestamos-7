@@ -20,8 +20,8 @@ use Carbon\CarbonInterface;
  * - Una cita empieza a la hora de apertura o después y termina a más tardar a la hora de cierre.
  * - Dos citas del mismo barbero nunca se tocan: el fin de una es estrictamente menor que el
  *   inicio de la siguiente (si un corte termina a las 8:45, la siguiente empieza a las 8:46 o más tarde).
- * - Un turno por orden de llegada se acepta desde la apertura hasta la hora de cierre. La fila
- *   calcula su atención sin solapamientos, aunque el último servicio continúe después del cierre.
+ * - Un turno por orden de llegada se acepta solo si, con la fila actual, el servicio termina
+ *   a más tardar a la hora de cierre.
  */
 class BusinessHours
 {
@@ -188,16 +188,18 @@ class BusinessHours
 
     /**
      * Estado de la recepción de turnos ahora (abierta, antes de abrir, terminada o día cerrado),
-     * con el horario leído de la base de datos. Los turnos se reciben hasta la hora de cierre.
+     * con el horario leído de la base de datos. El último momento para pedir turno es el que deja
+     * terminar el servicio más corto antes del cierre (margen de llegada + duración).
      */
     public function turnState(?CarbonInterface $now = null): array
     {
-        return TurnSchedule::forNow($now, $this->settings());
+        return TurnSchedule::forNow($now, $this->settings(), $this->turnLeadMinutes());
     }
 
     /**
-     * Comprueba que la recepción de turnos esté abierta y calcula cuándo terminaría el servicio
-     * con la fila real. El cierre limita la recepción, no la duración de la fila ya aceptada.
+     * ¿Cabe hoy un turno nuevo de ese servicio con ese barbero? Se calcula con la fila real:
+     * se le llamaría cuando el barbero quede libre, tiene el margen de llegada y luego dura el servicio.
+     * El turno se acepta solo si termina a más tardar a la hora de cierre.
      *
      * @return array{ok: bool, message: string, ends_at: ?Carbon, closing: ?Carbon}
      */
@@ -213,8 +215,28 @@ class BusinessHours
         $callAt = $queue->freeAt($barber->id);
         $callAt = $callAt->gt($now) ? $callAt : $now->copy();
         $endsAt = $callAt->copy()->addMinutes($queue->graceMinutes() + $this->serviceMinutes($service));
+        $closing = $state['closing'];
 
-        return ['ok' => true, 'message' => $state['message'], 'ends_at' => $endsAt, 'closing' => $state['closing']];
+        if ($endsAt->gt($closing)) {
+            return [
+                'ok' => false,
+                'message' => 'Con los turnos que ya están en fila, su servicio terminaría hacia las '.TurnSchedule::timeLabel($endsAt)
+                    .', después del cierre a las '.TurnSchedule::timeLabel($closing).'. Hoy ya no alcanzamos a atender este servicio con '
+                    .$barber->name.'. Puede elegir un servicio más corto, otro barbero o agendar una cita para otro día.',
+                'ends_at' => $endsAt,
+                'closing' => $closing,
+            ];
+        }
+
+        return ['ok' => true, 'message' => $state['message'], 'ends_at' => $endsAt, 'closing' => $closing];
+    }
+
+    /** Margen de llegada + duración del servicio activo más corto: lo mínimo que necesita un turno. */
+    public function turnLeadMinutes(): int
+    {
+        $shortest = (int) Service::query()->active()->where('duration_minutes', '>', 0)->min('duration_minutes');
+
+        return app(TurnQueueService::class)->graceMinutes() + ($shortest > 0 ? $shortest : $this->defaultMinutes());
     }
 
     /** ¿Se cruzan los intervalos cerrados [s1, e1] y [s2, e2]? Tocarse en un minuto ya es cruzarse. */

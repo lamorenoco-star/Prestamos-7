@@ -942,7 +942,7 @@ class WhatsappBotService
         // El tipo de reserva lo decide lo que eligió el cliente (cita o turno), no el barbero:
         // la lista ya solo muestra barberos de ese tipo.
         if ($mode === 'turno') {
-            // Antes de confirmar se revisa que la recepción esté abierta y se calcula el fin estimado en la fila real.
+            // Antes de confirmar se revisa con la fila real que el servicio alcance a terminar antes del cierre.
             $fit = app(BusinessHours::class)->turnFit($barber, (int) ($data['service_id'] ?? 0) ?: null);
             if (! $fit['ok']) {
                 return '⚠️ '.$fit['message']."\n\n"
@@ -2922,7 +2922,7 @@ class WhatsappBotService
                 .'6. ❌ Cancelar una reserva.'."\n"
                 .'7. 👋 Finalizar conversación.'."\n\n"
                 .'8. 💬 Dejar una solicitud para un asesor.'."\n\n"
-                .'🎟️ Los turnos por orden de llegada se reciben durante el horario de atención, hasta la hora de cierre configurada para hoy.'."\n\n"
+                .'🎟️ Los turnos por orden de llegada se reciben durante el horario de atención, siempre que el servicio alcance a terminar antes del cierre.'."\n\n"
                 .'Responde únicamente con el *número* de la opción que deseas.';
         }
 
