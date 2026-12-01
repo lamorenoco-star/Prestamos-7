@@ -1,3 +1,24 @@
+# Barbería
+
+![CI](https://github.com/lamorenoco-star/Prestamos-7/actions/workflows/ci.yml/badge.svg)
+
+## Integración continua
+
+Cada push a `main` y cada pull request ejecutan automáticamente las pruebas con GitHub Actions
+(ver [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+**Pruebas en su computador vs. en el runner.** En local las pruebas corren sobre un entorno que
+usted ya tiene configurado y "calentado"; el runner de GitHub Actions arranca una máquina limpia
+en cada ejecución y monta todo desde cero. Por eso el runner detecta problemas que en su equipo
+suelen pasar desapercibidos:
+
+1. **Dependencias faltantes o desalineadas:** un paquete instalado a mano que nunca quedó en
+   `composer.json`/`composer.lock`, o versiones distintas entre su máquina y el repositorio.
+2. **Diferencias de entorno:** otra versión de PHP o de extensiones, un `.env` o variables de
+   entorno que solo existen en local, y permisos de archivos o rutas propias de su sistema.
+3. **Reproducibilidad:** al partir de un estado limpio, cualquier fallo que dependa de caché o de
+   pasos manuales previos se vuelve visible para todo el equipo.
+
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 <p align="center">
