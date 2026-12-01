@@ -26,6 +26,7 @@ jobs:
           extensions: pdo_sqlite, sqlite3, mbstring, fileinfo, exif, bcmath
           coverage: pcov
           tools: composer:v2
+          cache: composer
 
       - name: Instalar dependencias
         run: composer install --no-interaction --prefer-dist --no-progress
@@ -60,6 +61,7 @@ jobs:
           php-version: '8.3'
           extensions: pdo_sqlite, sqlite3, mbstring, fileinfo, exif, bcmath
           tools: composer:v2
+          cache: composer
 
       - name: Configurar Node
         uses: actions/setup-node@v4
