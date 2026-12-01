@@ -27,8 +27,8 @@ jobs:
           node-version: '20'
           cache: npm
 
-      - name: Instalar dependencias PHP (producción)
-        run: composer install --no-interaction --prefer-dist --no-progress --no-dev --optimize-autoloader
+      - name: Instalar dependencias PHP
+        run: composer install --no-interaction --prefer-dist --no-progress --optimize-autoloader
 
       - name: Preparar entorno
         run: |
