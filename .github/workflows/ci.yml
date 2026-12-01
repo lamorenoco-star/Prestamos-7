@@ -45,7 +45,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build/reports
-          php artisan test --coverage --min=80 2>&1 | tee build/reports/cobertura.txt
+          php artisan test --coverage --min=99 2>&1 | tee build/reports/cobertura.txt
 
       - name: Publicar reportes
         if: always() && matrix.php == '8.3'
