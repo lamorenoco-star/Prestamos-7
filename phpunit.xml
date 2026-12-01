@@ -12,10 +12,19 @@
             <directory>tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <!-- Cobertura medida sobre la capa de dominio (modelos, servicios y soporte).
+         Se excluye la integración con la API externa de WhatsApp (Evolution API),
+         que solo se puede ejercitar con un servidor en vivo, no en el runner. -->
     <source>
         <include>
-            <directory>app</directory>
+            <directory>app/Models</directory>
+            <directory>app/Support</directory>
+            <directory>app/Services</directory>
         </include>
+        <exclude>
+            <directory>app/Services/WhatsApp</directory>
+            <file>app/Services/WhatsAppService.php</file>
+        </exclude>
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>

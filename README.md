@@ -19,6 +19,13 @@ suelen pasar desapercibidos:
 3. **Reproducibilidad:** al partir de un estado limpio, cualquier fallo que dependa de caché o de
    pasos manuales previos se vuelve visible para todo el equipo.
 
+**Puerta de cobertura.** El pipeline exige al menos **80 % de cobertura de líneas**
+(`php artisan test --coverage --min=80`). La cobertura se mide sobre la **capa de dominio**
+(`app/Models`, `app/Support`, `app/Services`), que es donde vive la lógica de negocio. Quedan fuera
+del alcance medido los controladores HTTP (capa delgada que solo delega), los comandos de consola y
+la integración con la API externa de WhatsApp (Evolution API), que requiere un servicio en vivo y no
+puede ejecutarse en el runner.
+
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 <p align="center">
