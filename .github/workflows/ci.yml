@@ -19,7 +19,7 @@ jobs:
         with:
           php-version: '8.3'
           extensions: pdo_sqlite, sqlite3, mbstring, fileinfo, exif, bcmath
-          coverage: none
+          coverage: pcov
           tools: composer:v2
 
       - name: Instalar dependencias
@@ -30,5 +30,15 @@ jobs:
           cp .env.example .env
           php artisan key:generate
 
-      - name: Pruebas
-        run: php artisan test
+      - name: Pruebas con umbral de cobertura
+        run: |
+          set -o pipefail
+          mkdir -p build/reports
+          php artisan test --coverage --min=80 2>&1 | tee build/reports/cobertura.txt
+
+      - name: Publicar reportes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes
+          path: build/reports/
