@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,13 +12,17 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3']
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configurar PHP
+      - name: Configurar PHP ${{ matrix.php }}
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: ${{ matrix.php }}
           extensions: pdo_sqlite, sqlite3, mbstring, fileinfo, exif, bcmath
           coverage: pcov
           tools: composer:v2
@@ -37,8 +42,42 @@ jobs:
           php artisan test --coverage --min=80 2>&1 | tee build/reports/cobertura.txt
 
       - name: Publicar reportes
-        if: always()
+        if: always() && matrix.php == '8.3'
         uses: actions/upload-artifact@v4
         with:
           name: reportes
           path: build/reports/
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, mbstring, fileinfo, exif, bcmath
+          tools: composer:v2
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Instalar dependencias PHP (producción)
+        run: composer install --no-interaction --prefer-dist --no-progress --no-dev --optimize-autoloader
+
+      - name: Instalar dependencias de frontend
+        run: npm ci
+
+      - name: Construir assets
+        run: npm run build
+
+      - name: Publicar artefacto construido
+        uses: actions/upload-artifact@v4
+        with:
+          name: aplicacion
+          path: public/build/
