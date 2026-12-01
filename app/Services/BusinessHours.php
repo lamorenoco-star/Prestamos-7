@@ -26,7 +26,7 @@ use Carbon\CarbonInterface;
 class BusinessHours
 {
     /** Separación mínima (minutos) entre el fin de una cita y el inicio de la siguiente. */
-    public const GAP_MINUTES = 1;
+    public const GAP_MINUTES = 5;
 
     /** Datos del negocio leídos de la base de datos ahora mismo (sin copias guardadas). */
     public function settings(): array
