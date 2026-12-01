@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, mbstring, fileinfo, exif, bcmath
+          tools: composer:v2
+          cache: composer
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Instalar dependencias PHP (producción)
+        run: composer install --no-interaction --prefer-dist --no-progress --no-dev --optimize-autoloader
+
+      - name: Preparar entorno
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Pruebas (nunca se publica algo sin probar)
+        run: php artisan test
+
+      - name: Instalar dependencias de frontend
+        run: npm ci
+
+      - name: Construir assets
+        run: npm run build
+
+      - name: Empaquetar artefacto
+        run: tar -czf "prestamos-${GITHUB_REF_NAME}.tar.gz" -C public build
+
+      - name: Publicar la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "prestamos-${GITHUB_REF_NAME}.tar.gz" --generate-notes

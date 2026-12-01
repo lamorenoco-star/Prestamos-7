@@ -36,6 +36,11 @@ jobs:
           cp .env.example .env
           php artisan key:generate
 
+      - name: Usar secreto (GitHub lo enmascara como ***)
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: echo "JWT_SECRET=$JWT_SECRET"
+
       - name: Pruebas con umbral de cobertura
         run: |
           set -o pipefail
